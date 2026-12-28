@@ -33,11 +33,3 @@ Only one plugins folder can be picked. If your mods are split between the game f
 - `data/special_attributes.txt` and `special_attributes_detail.txt`: non-standard outfit attributes
 
 To undo everything, delete the `Shop Compat (generated)` folder.
-
-## Hosting on GitHub Pages
-
-1. Upload `index.html` and `README.md` to the top level of a repository.
-2. Go to **Settings → Pages**, choose **Deploy from a branch**, then `main` and `/ (root)`.
-3. The page appears at `https://YOUR-NAME.github.io/REPO-NAME/`.
-
-The page loads [JSZip](https://stuk.github.io/jszip/) from cdnjs, so it needs an internet connection.
