@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Endless Sky Compat Maker</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--fg:#17202e;--mu:#687387;--ac:#3b6fe0;--ln:#dde2ec;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0d111a;--card:#171d2b;--fg:#e4e9f4;--mu:#8b96ac;--ac:#6f9bff;--ln:#283146;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 "Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:10px 16px;background:var(--card);border-bottom:1px solid var(--ln)}h1{font-size:18px;margin:0}small{color:var(--mu)}
+main{max-width:900px;margin:auto;padding:18px}section{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;margin:0 0 12px}
+label{display:block;margin:6px 0}input,button{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--ln);border-radius:8px;padding:5px 10px;max-width:100%}
+button{cursor:pointer}button.on{background:var(--ac);border-color:var(--ac);color:#fff}button:disabled{opacity:.5}
+pre{background:var(--card);border:1px solid var(--ln);border-radius:10px;padding:12px;white-space:pre-wrap;min-height:160px}
+</style></head><body>
+<header><h1>Endless Sky Compat Maker</h1><small>Makes a plugin that stocks your shops with outfits and ships from all your mods. Your files stay in your browser and are never changed.</small></header>
+<main>
+<section>
+<label><b>Plugins folder</b> (on Windows: %APPDATA%\endless-sky\plugins)<br><input type="file" id="plug" webkitdirectory multiple></label>
+<label><b>Base game data folder</b> (optional)<br><input type="file" id="base" webkitdirectory multiple></label>
+</section>
+<section>
+<label>World Forge planet <input id="forge" value="Forge"></label>
+<label>Omnis planet <input id="omni" value="Everything"></label>
+<label><input type="checkbox" id="same"> Also add ship variants that reuse their base ship's sprite</label>
+<button id="scan">Preview</button> <button id="gen" class="on">Download compat plugin</button>
+</section>
+<pre id="log">Choose your plugins folder to start.</pre>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),OUT='Shop Compat (generated)',MARK='generated-by-ESCompatMaker.txt';
+const words=s=>new Set(s.split(','));
+const STRUCT=words("sprite,thumbnail,description,weapon,engine,attributes,licenses,category,plural,series,index,name,display name,swizzle,explode,final explode,outfits,gun,turret,bay,leak,blast radius,hit force,shield damage,hull damage,heat damage,ion damage,scrambling damage,slowing damage,disruption damage,fuel damage,energy damage,force,range,reload,firing energy,firing heat,firing force,firing fuel,inaccuracy,velocity,lifetime,acceleration,drag,turn,thrust,reverse thrust,afterburner thrust,energy capacity,outfit space,engine capacity,weapon capacity,cargo space,bunks,required crew,mass,heat dissipation,fuel capacity,ramscoop,cloak,jump fuel,jump speed,hyperdrive,jump drive,gaslining,atomics,remnant,unplunderable,stream,cluster,submunition,split range,homing,tracking,optical tracking,infrared tracking,radar tracking,piercing,safe range,trigger radius,dropoff,effect,live effect,hit effect,die effect,fire effect,ammo,garrison,bribe,security,tribute,landscape,music,spaceport,shipyard,outfitter,government,fleet,hazard,to,on,phrase,text,label,value,min,max,count,add,remove,set,clear");
+const VAN=words("cost,mass,drag,hull,shields,outfit space,weapon capacity,engine capacity,cargo space,bunks,required crew,fuel capacity,energy capacity,heat dissipation,thrust,reverse thrust,turn,afterburner thrust,ramscoop,cloak,cloaking fuel,cloaking energy,cloaking heat,cloak hull,cloak shields,cloaking shields,cloaking hull,cloaking delay,cloak phasing,hyperdrive,jump drive,scram drive,jump speed,jump fuel,jump range,automaton,atrocity,capture attack,capture defense,illegal,asteroid scan power,cargo scan power,outfit scan power,cargo scan speed,outfit scan speed,scan interference,tactical scan power,atmosphere scan,radar jamming,ion resistance,scramble resistance,slowing resistance,disruption resistance,discharge resistance,corrosion resistance,leak resistance,burn resistance,fuel generation,fuel energy,fuel heat,fuel consumption,energy generation,energy consumption,heat generation,cooling,active cooling,cooling energy,cooling inefficiency,overheat,hull repair rate,shield generation,hull repair,shield repair,gaslining,unplunderable,installable,minable,spinal mounts,turret mounts,gun ports,turret ports,flotsam chance,self destruct,firing,drag reduction,inertia reduction,anti-missile,tractor beam,tractor,high shield permeability,low shield permeability,shield permeability,piercing resistance,piercing protection,force protection,hull threshold,energy protection,fuel protection,heat protection,ion protection,scrambling protection,slowing protection,disruption protection,discharge protection,corrosion protection,leak protection,burn protection,shield protection,hull protection,damage protection,landing,outfits,licenses,category,description,thumbnail,sprite,plural,series,index,ammo,safe,quantum,atmosphere,ion,burn,leak,discharge,corrosion");
+const SUF="energy,heat,fuel,shields,hull,delay,resistance,protection,damage,force,multiplier,drain,scan power,scan speed,capacity,generation,consumption,thrust,turn,repair rate,cooling".split(',').map(s=>' '+s);
+const PRE="thrusting ,turning ,reverse thrusting ,afterburner ,firing ,cloaking ,cloak ,hull ,shield ,ion ,scramble ,scrambling ,slowing ,disruption ,discharge ,corrosion ,leak ,burn ,piercing ,force ,energy ,fuel ,heat ,active ,capture ,cargo ,outfit ,asteroid scan,tactical ".split(',');
+const vanilla=k=>{k=k.toLowerCase();return VAN.has(k)||SUF.some(s=>k.endsWith(s))||PRE.some(s=>k.startsWith(s))};
+
+const sets=(m,k)=>m.get(k)||m.set(k,new Set).get(k);
+const source=name=>({name,outfits:new Set,planets:new Set,ships:new Set,defs:new Map,oshops:new Set,yshops:new Set,oi:new Map,yi:new Map,po:new Map,py:new Map,attrs:new Map});
+const tokens=l=>[...l.matchAll(/"([^"]*)"?|`([^`]*)`?|(#.*)|(\S+)/g)].filter(m=>m[3]===undefined).map(m=>m[1]??m[2]??m[4]);
+function attr(p,kind,key,v){const u=p.attrs.get(key)||p.attrs.set(key,{neg:0,pos:0,ship:0}).get(key),d=Number(v);if(kind=='outfit'){if(d<0)u.neg++;else if(d>0)u.pos++}else if(kind=='ship'&&d>0)u.ship++}
+function commit(p,h,real,sprite){
+ if(!h||h.length<2)return;const add=h[0]=='add'&&h.length>=3,[kind,name,variant]=add?h.slice(1):h;
+ if(kind=='outfit'){if(real)p.outfits.add(name)}
+ else if(kind=='ship'){if(variant!==undefined||real){const n=variant??name,d=p.defs.get(n)||p.defs.set(n,{name:n}).get(n);if(variant!==undefined)d.base=name;if(sprite)d.sprite=sprite}}
+ else if(kind=='planet')p.planets.add(name);
+ else if(kind=='outfitter'){if(real)p.oshops.add(name);sets(p.oi,name)}
+ else if(kind=='shipyard'){if(real)p.yshops.add(name);sets(p.yi,name)}
+}
+function parse(text,p){
+ let head,real,sprite,child,inAttr,ai;
+ for(const line of text.replace(/^\uFEFF/,'').split(/\r?\n/)){
+  const t=tokens(line);if(!t.length)continue;
+  const ind=line.length-line.replace(/^[ \t]+/,'').length;
+  if(!ind){commit(p,head,real,sprite);head=t;real=false;sprite=null;child=-1;inAttr=false;ai=-1;continue}
+  if(!head)continue;if(child<0)child=ind;
+  const direct=ind==child;
+  if(direct&&t[0]!='add')real=true;
+  if(direct&&t[0]=='sprite'&&t[1])sprite=t[1];
+  const [kind,node]=head[0]=='add'&&head.length>=3?head.slice(1):head;
+  if(node!==undefined&&direct){
+   if((kind=='outfitter'||kind=='shipyard')&&t[0]&&t[0]!='add'&&t[0]!='remove')sets(kind=='outfitter'?p.oi:p.yi,node).add(t[0]);
+   if(kind=='planet'&&t[1]!==undefined){if(t[0]=='outfitter')sets(p.po,node).add(t[1]);if(t[0]=='shipyard')sets(p.py,node).add(t[1])}
+  }
+  if(!['outfit','ship','planet'].includes(kind))continue;
+  const ok=k=>k&&!STRUCT.has(k.toLowerCase());
+  if(direct&&t[0]=='attributes'){
+   if(t.length==1){inAttr=true;ai=-1}else{t.slice(1).forEach(k=>k&&attr(p,kind,k));inAttr=false}
+  }else if(inAttr){
+   if(ai<0)ai=ind;
+   if(ind==ai){if(ok(t[0]))attr(p,kind,t[0],t[1])}else if(ind<ai)inAttr=false;
+  }else if(direct&&ok(t[0])){
+   if('"`'.includes(line[ind])||(t.length>=2&&!t[0].includes(' ')&&t[0].length>1&&!/^[\d+-]/.test(t[0])))attr(p,kind,t[0],t[1]);
+  }
+ }
+ commit(p,head,real,sprite);
+}
+
+async function load(){
+ const files=[...$('plug').files];if(!files.length)throw Error('Choose your plugins folder first.');
+ const folders=new Map,skip=new Set,zips=[];
+ for(const f of files){
+  const a=f.webkitRelativePath.split('/');
+  const i=a.findIndex((s,n)=>n>0&&n<a.length-1&&s=='data');
+  const key=a[i==1?0:1];
+  if(a.at(-1)==MARK)skip.add(a.at(-2));
+  if(a.length==2&&/\.zip$/i.test(f.name))zips.push(f);
+  else if(i>0&&i<=4&&/\.txt$/i.test(f.name))(folders.get(key)||folders.set(key,[]).get(key)).push(f);
+ }
+ const list=[];
+ const base=[...$('base').files].filter(f=>/\.txt$/i.test(f.name));
+ if(base.length){const inner=base.filter(f=>/^[^\/]+\/data\//.test(f.webkitRelativePath)),p=source('Base Game');for(const f of inner.length?inner:base)parse(await f.text(),p);list.push(p)}
+ for(const name of [...folders.keys()].sort()){if(skip.has(name)||name==OUT)continue;const p=source(name);for(const f of folders.get(name))parse(await f.text(),p);list.push(p)}
+ for(const z of zips){
+  const name=z.name.slice(0,-4);if(list.some(p=>p.name.toLowerCase()==name.toLowerCase()))continue;
+  try{const all=Object.values((await JSZip.loadAsync(z)).files);if(all.some(e=>e.name.endsWith(MARK)))continue;
+   const es=all.filter(e=>!e.dir&&/(^|\/)data\/.*\.txt$/i.test(e.name));if(!es.length)continue;
+   const p=source(name);for(const e of es)parse(await e.async('string'),p);list.push(p)}
+  catch(e){say('Warning: could not read '+z.name+': '+e.message)}
+ }
+ if(!list.some(p=>p.name!='Base Game'))throw Error('No plugins with a data folder were found.');
+ return list;
+}
+function selectShips(list){
+ const index=new Map;for(const p of list)for(const d of p.defs.values()){const o=index.get(d.name);if(!o||(!o.sprite&&d.sprite))index.set(d.name,d)}
+ const resolve=n=>{for(let i=0;i<20&&n;i++){const d=index.get(n);if(!d)return;if(d.sprite)return d.sprite;n=d.base}};
+ for(const p of list){const seen=new Set,defs=[...p.defs.values()];
+  for(const d of defs)if(d.base===undefined){p.ships.add(d.name);const s=resolve(d.name);if(s)seen.add(s.toLowerCase())}
+  for(const v of defs.filter(d=>d.base!==undefined).sort((a,b)=>a.name.length-b.name.length||(a.name<b.name?-1:1))){
+   if($('same').checked){p.ships.add(v.name);continue}
+   const s=v.sprite?.toLowerCase();if(!s||resolve(v.base)?.toLowerCase()==s||seen.has(s))continue;
+   seen.add(s);p.ships.add(v.name)}
+ }
+}
+let msg='';const say=s=>{msg+=s+'\n';$('log').textContent=msg};
+const union=(list,k)=>[...new Set(list.flatMap(p=>[...p[k]]))].sort();
+const merge=(list,k)=>{const m=new Map;for(const p of list)for(const[n,s]of p[k])for(const x of s)sets(m,n).add(x);return m};
+const norm=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+const q=s=>s.includes('"')?'`'+s+'`':'"'+s+'"';
+
+async function run(write){
+ msg='';say('Reading files...');
+ const list=await load();selectShips(list);
+ const outfits=union(list,'outfits'),ships=union(list,'ships'),planets=new Set(union(list,'planets'));
+ const oi=merge(list,'oi'),yi=merge(list,'yi'),po=merge(list,'po'),py=merge(list,'py');
+ for(const p of list)say(`${p.name}: ${p.outfits.size} outfits, ${p.ships.size} ships`);
+ say(`Total: ${outfits.length} outfits, ${ships.length} ships`);
+ const zip=new JSZip,put=(f,s)=>zip.file(OUT+'/'+f,s);let count=0;
+ for(const p of list){
+  if(p.name=='Base Game')continue;
+  const n=norm(p.name),planet=n.includes('worldforge')?$('forge').value.trim():n.includes('omnis')?$('omni').value.trim():'';
+  let out='';
+  const shop=(kind,name,items)=>{if(items.length)out+=`${kind} ${q(name)}\n${items.map(x=>'\t'+q(x)+'\n').join('')}\n`};
+  if(planet){
+   if(!planets.has(planet)){say(`Warning: planet "${planet}" not found, so ${p.name} is skipped.`);continue}
+   const need=(all,links,stock)=>{const has=new Set([...links.get(planet)||[]].flatMap(s=>[...stock.get(s)||[]]));return all.filter(x=>!has.has(x))};
+   const o=need(outfits,po,oi),s=need(ships,py,yi),on=`ESCompat ${p.name} outfits for ${planet}`,sn=`ESCompat ${p.name} ships for ${planet}`;
+   shop('outfitter',on,o);shop('shipyard',sn,s);
+   if(o.length||s.length)out+=`planet ${q(planet)}\n${o.length?'\toutfitter '+q(on)+'\n':''}${s.length?'\tshipyard '+q(sn)+'\n':''}\n`;
+   say(`${p.name} -> ${planet}: +${o.length} outfits, +${s.length} ships`);
+  }else if(n.includes('ruinthefun')){
+   const prefer=set=>{const a=[...set].sort(),alls=a.filter(x=>/(^all | all | all$)/i.test(x));return alls.length?alls:a};
+   for(const[kind,names,stock,all]of[['outfitter',p.oshops,oi,outfits],['shipyard',p.yshops,yi,ships]])for(const s of prefer(names)){
+    const need=all.filter(x=>!stock.get(s)?.has(x));shop(kind,s,need);say(`${kind} "${s}": +${need.length}`)}
+  }else continue;
+  if(out){put(`data/${p.name.replace(/[<>:"\/\\|?*]/g,'_')}/full-list.txt`,`# Generated by ESCompatMaker. Delete this file to undo.\n\n`+out);count++}
+ }
+ if(!count){say('Nothing to add. You need Ruin the Fun, World Forge or Omnis in your plugins.');return}
+ if(!write){say('Preview only, nothing downloaded.');return}
+ const special=[],detail=[];
+ const names=[...new Set(list.flatMap(p=>[...p.attrs.keys()]))].sort();
+ for(const a of names){const u={neg:0,pos:0,ship:0};for(const x of list.map(p=>p.attrs.get(a)).filter(Boolean))for(const k in u)u[k]+=x[k];if(!vanilla(a)&&u.neg+u.pos){special.push(a);detail.push(`${a} | ${u.neg} | ${u.pos} | ${u.ship}`)}}
+ put(MARK,'This folder is generated by ESCompatMaker. Safe to delete or regenerate.\n');
+ put('about.txt','Generated shop compatibility files.\nDelete this folder to remove it. Original plugins are never modified.\n');
+ put('data/inventory.txt',[['OUTFITS',outfits],['SHIPS',ships],['ATTRIBUTES',names]].map(([t,a])=>`# ===== ${t} (${a.length}) =====\n${a.join('\n')}\n`).join('\n'));
+ put('data/special_attributes.txt',`# Count: ${special.length}\n\n${special.join('\n')}\n`);
+ put('data/special_attributes_detail.txt',`# attribute | outfits requiring | outfits adding | ships providing\n\n${detail.join('\n')}\n`);
+ const link=document.createElement('a');link.href=URL.createObjectURL(await zip.generateAsync({type:'blob',compression:'DEFLATE'}));link.download=OUT+'.zip';link.click();
+ say(`Downloaded "${OUT}.zip". Unzip it into your plugins folder, replacing any older copy.`);
+}
+for(const[id,write]of[['scan',false],['gen',true]])$(id).onclick=async()=>{$('scan').disabled=$('gen').disabled=true;try{await run(write)}catch(e){say('Error: '+e.message)}$('scan').disabled=$('gen').disabled=false};
+</script></body></html>
